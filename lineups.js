@@ -262,7 +262,9 @@ if (!selectionData) {
         const isPostPlant = categories.includes("Post-plant");
 
         const site = isPostPlant ? lineupSiteInput.value : null;
-        const plant_spot = isPostPlant ? lineupPlantSpotSelect.value : null;
+    const plant_spot = isPostPlant ? lineupPlantSpotSelect.value : null;
+    const side = isPostPlant ? lineupSideInput.value.trim() : null;
+    const difficulty = lineupDifficultyInput.value;
 
         if (!title) return;
 
@@ -293,6 +295,8 @@ if (!selectionData) {
                 category,
                 site,
                 plant_spot,
+                side,
+                difficulty,
                 image_url: imageUrl,
                 video_url: videoUrl
             };
@@ -301,6 +305,12 @@ if (!selectionData) {
             if (editingLineupId) {
                 result = await supabaseClient.from("lineups").update(lineup).eq("id", editingLineupId);
             } else {
+                const lowestOrder = allLineups.length
+                    ? Math.min(...allLineups.map(l => Number(l.display_order ?? 0)))
+                    : 1;
+            
+                lineup.display_order = lowestOrder - 1;
+            
                 result = await supabaseClient.from("lineups").insert([lineup]);
             }
 
@@ -330,13 +340,57 @@ if (!selectionData) {
     // --------------------------------------------------
     // AFFICHAGE ET FILTRAGE DES LINEUPS
     // --------------------------------------------------
+    async function moveLineup(lineup, direction) {
+    if (!isAdmin) return;
 
+    const index = allLineups.findIndex(l => l.id === lineup.id);
+    const targetIndex = index + direction;
+
+    if (index < 0 || targetIndex < 0 || targetIndex >= allLineups.length) {
+        return;
+    }
+
+    const current = allLineups[index];
+    const target = allLineups[targetIndex];
+
+    const currentOrder = Number(current.display_order ?? index);
+    const targetOrder = Number(target.display_order ?? targetIndex);
+
+    const firstUpdate = await supabaseClient
+        .from("lineups")
+        .update({ display_order: targetOrder })
+        .eq("id", current.id);
+
+    if (firstUpdate.error) {
+        alert("Impossible de déplacer la lineup : " + firstUpdate.error.message);
+        return;
+    }
+
+    const secondUpdate = await supabaseClient
+        .from("lineups")
+        .update({ display_order: currentOrder })
+        .eq("id", target.id);
+
+    if (secondUpdate.error) {
+        // On tente de remettre la première lineup à sa position initiale.
+        await supabaseClient
+            .from("lineups")
+            .update({ display_order: currentOrder })
+            .eq("id", current.id);
+
+        alert("Impossible de modifier l'ordre : " + secondUpdate.error.message);
+        return;
+    }
+
+    await renderLineups();
+}
     async function renderLineups() {
         const { data, error } = await supabaseClient
             .from("lineups")
             .select("*")
             .eq("agent", selection.agent.name)
             .eq("map", selection.map.name)
+            .order("display_order", { ascending: true })
             .order("created_at", { ascending: false });
 
         if (error) {
@@ -396,6 +450,24 @@ if (!selectionData) {
 
             card.append(title, category);
 
+            const metadata = document.createElement("div");
+                metadata.className = "lineup-metadata";
+                
+                const difficulty = document.createElement("span");
+                difficulty.className = "lineup-difficulty";
+                difficulty.textContent = "DIFFICULTÉ : " + (lineup.difficulty || "Moyen");
+                
+                metadata.appendChild(difficulty);
+                
+                if (lineupCats.includes("Post-plant") && lineup.side) {
+                    const side = document.createElement("span");
+                    side.className = "lineup-side";
+                    side.textContent = "DÉPART : " + lineup.side;
+                    metadata.appendChild(side);
+                }
+                
+                card.appendChild(metadata);
+
             if (lineup.description?.trim()) {
                 const description = document.createElement("p");
                 description.textContent = lineup.description;
@@ -429,6 +501,8 @@ if (!selectionData) {
                     editingLineupId = lineup.id;
                     document.getElementById("lineupTitle").value = lineup.title;
                     document.getElementById("lineupDescription").value = lineup.description || "";
+                    lineupDifficultyInput.value = lineup.difficulty || "Moyen";
+                    lineupSideInput.value = lineup.side || "";
                     setFormCategories(parseCategories(lineup.category));
 
                     updateFormCategoryFields();
@@ -472,6 +546,29 @@ if (!selectionData) {
                 });
 
                 card.appendChild(deleteButton);
+                const orderButtons = document.createElement("div");
+orderButtons.className = "lineup-order-buttons";
+
+const upButton = document.createElement("button");
+upButton.type = "button";
+upButton.className = "order-button";
+upButton.textContent = "↑ MONTER";
+
+const downButton = document.createElement("button");
+downButton.type = "button";
+downButton.className = "order-button";
+downButton.textContent = "↓ DESCENDRE";
+
+const lineupIndex = allLineups.findIndex(l => l.id === lineup.id);
+
+upButton.disabled = lineupIndex === 0;
+downButton.disabled = lineupIndex === allLineups.length - 1;
+
+upButton.addEventListener("click", () => moveLineup(lineup, -1));
+downButton.addEventListener("click", () => moveLineup(lineup, 1));
+
+orderButtons.append(upButton, downButton);
+card.appendChild(orderButtons);
             }
 
             container.appendChild(card);
