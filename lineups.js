@@ -691,6 +691,8 @@ card.appendChild(orderButtons);
                     category: lineup.category || "Autre",
                     site: lineup.site || null,
                     plantSpot: lineup.plant_spot || null,
+                    difficulty: lineup.difficulty || "Moyen",
+                    side: lineup.side || null,
                     createdAt: lineup.created_at,
                     image: await convertUrlToBase64(lineup.image_url),
                     video: await convertUrlToBase64(lineup.video_url)
@@ -756,6 +758,11 @@ card.appendChild(orderButtons);
                         category: lineup.category || "Autre",
                         site: lineup.site || lineup.siteLocation || null,
                         plant_spot: lineup.plantSpot || lineup.plant_spot || null,
+                        difficulty: lineup.difficulty || "Moyen",
+                        side: lineup.side || null,
+                        display_order: allLineups.length
+                            ? Math.min(...allLineups.map(l => Number(l.display_order ?? 0))) - 1
+                            : 1,
                         image_url: imageUrl,
                         video_url: videoUrl
                     }]);
