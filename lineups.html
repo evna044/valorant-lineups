@@ -84,6 +84,23 @@
                     <!-- Rempli dynamiquement par JavaScript -->
                 </select>
             </div>
+            <!-- DIFFICULTÉ -->
+<label for="lineupDifficulty">DIFFICULTÉ</label>
+<select id="lineupDifficulty">
+    <option value="Facile">Facile</option>
+    <option value="Moyen" selected>Moyen</option>
+    <option value="Difficile">Difficile</option>
+</select>
+
+<!-- CÔTÉ DE LANCEMENT : POST-PLANT UNIQUEMENT -->
+<div id="postPlantSideField" class="post-plant-fields" hidden>
+    <label for="lineupSide">CÔTÉ DE LANCEMENT</label>
+    <input
+        type="text"
+        id="lineupSide"
+        placeholder="Ex : A Main, B Main, Spawn défense..."
+    >
+</div>
 
             <div class="upload-grid">
                 <div class="upload-box">
