@@ -100,14 +100,17 @@ if (!selectionData) {
 
     // Affichage contextuel dans le formulaire
     function updateFormCategoryFields() {
-        if (getFormCategories().includes("Post-plant")) {
-            postPlantFormFields.hidden = false;
-        } else {
-            postPlantFormFields.hidden = true;
-            lineupSiteInput.value = "";
-            lineupPlantSpotSelect.value = "";
-        }
+    const isPostPlant = getFormCategories().includes("Post-plant");
+
+    postPlantFormFields.hidden = !isPostPlant;
+    postPlantSideField.hidden = !isPostPlant;
+
+    if (!isPostPlant) {
+        lineupSiteInput.value = "";
+        lineupPlantSpotSelect.value = "";
+        lineupSideInput.value = "";
     }
+}
 
     categoryGroup.addEventListener("change", updateFormCategoryFields);
 
