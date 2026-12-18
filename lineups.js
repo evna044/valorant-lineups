@@ -55,6 +55,10 @@ if (!selectionData) {
     const lineupSiteInput = document.getElementById("lineupSite");
     const lineupPlantSpotSelect = document.getElementById("lineupPlantSpot");
 
+    const lineupDifficultyInput = document.getElementById("lineupDifficulty");
+    const postPlantSideField = document.getElementById("postPlantSideField");
+    const lineupSideInput = document.getElementById("lineupSide");
+
     const exportButton = document.getElementById("exportButton");
     const importInput = document.getElementById("importInput");
     const categoryFilters = document.getElementById("categoryFilters");
