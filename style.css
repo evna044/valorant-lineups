@@ -917,3 +917,58 @@ button {
 .category-check input {
     accent-color: #ff4655;
 }
+
+/* --- INFORMATIONS SUPPLEMENTAIRES DES LINEUPS --- */
+
+.lineup-metadata {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.lineup-difficulty,
+.lineup-side {
+    display: inline-block;
+    padding: 6px 9px;
+    background: #111419;
+    border: 1px solid #383e45;
+    border-radius: 4px;
+    color: #ece8e1;
+    font-size: 0.72rem;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+}
+
+.lineup-difficulty {
+    color: #ff4655;
+}
+
+/* --- REORGANISATION ADMIN --- */
+
+.lineup-order-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 5px;
+}
+
+.order-button {
+    flex: 1;
+    padding: 9px 10px;
+    background: #111419;
+    border: 1px solid #383e45;
+    border-radius: 4px;
+    color: #ece8e1;
+    font-weight: bold;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.order-button:hover:not(:disabled) {
+    border-color: #ff4655;
+    color: #ff4655;
+}
+
+.order-button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
