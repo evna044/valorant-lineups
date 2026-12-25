@@ -152,6 +152,57 @@ async function startCamera() {
   }
 }
 
+
+let detectionCount = 0;
+
+function normalizeOCR(text) {
+  return text.toUpperCase()
+    .replace(/0/g, "O")
+    .replace(/1/g, "I")
+    .replace(/5/g, "S")
+    .replace(/[^A-Z]/g, "");
+}
+
+function editDistance(a, b) {
+  const dp = Array.from(
+    { length: a.length + 1 },
+    () => Array(b.length + 1).fill(0)
+  );
+
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(
+        dp[i-1][j] + 1,
+        dp[i][j-1] + 1,
+        dp[i-1][j-1] +
+          (a[i-1] === b[j-1] ? 0 : 1)
+      );
+    }
+  }
+
+  return dp[a.length][b.length];
+}
+
+function looksLikeSpike(text) {
+  const target = "SPIKEPLANTED";
+  const clean = normalizeOCR(text);
+
+  for (let len = 9; len <= 15; len++) {
+    for (let i = 0; i <= clean.length - len; i++) {
+      const part = clean.slice(i, i + len);
+
+      if (editDistance(part, target) <= 3) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 async function scanLoop() {
   if (!worker || !video.videoWidth) {
     setTimeout(scanLoop, 500);
@@ -159,47 +210,87 @@ async function scanLoop() {
   }
 
   if (scanning) {
-    setTimeout(scanLoop, 500);
+    setTimeout(scanLoop, 300);
     return;
   }
 
   scanning = true;
 
   try {
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    const w = video.videoWidth;
+    const h = video.videoHeight;
 
-    ctx.drawImage(video, 0, 0,
-      canvas.width, canvas.height);
+    // Zone supérieure centrale de l'écran
+    const sx = Math.floor(w * 0.15);
+    const sy = 0;
+    const sw = Math.floor(w * 0.70);
+    const sh = Math.floor(h * 0.40);
+
+    canvas.width = sw * 2;
+    canvas.height = sh * 2;
+
+    ctx.drawImage(
+      video,
+      sx, sy, sw, sh,
+      0, 0, canvas.width, canvas.height
+    );
+
+    // Amélioration du contraste
+    const pixels = ctx.getImageData(
+      0, 0, canvas.width, canvas.height
+    );
+
+    const data = pixels.data;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const gray =
+        0.299 * data[i] +
+        0.587 * data[i+1] +
+        0.114 * data[i+2];
+
+      const value = gray > 145 ? 255 : 0;
+
+      data[i] = value;
+      data[i+1] = value;
+      data[i+2] = value;
+    }
+
+    ctx.putImageData(pixels, 0, 0);
 
     const result = await worker.recognize(canvas);
+    const recognized = result.data.text;
 
-    const text = result.data.text
-      .toUpperCase()
-      .replace(/[^A-Z ]/g, " ");
+    // Diagnostic visible
+    ocrStatus.textContent =
+      "Texte lu : " + recognized.slice(0, 100);
 
-    const detected =
-      /SPIKE\s*PLANTED|SPIKEPLANTED/.test(text);
+    if (looksLikeSpike(recognized)) {
+      detectionCount++;
 
-    if (detected) {
-      misses = 0;
-      if (armed) startTimer();
+      if (detectionCount >= 2 && armed) {
+        startTimer();
+        detectionCount = 0;
+      }
     } else {
-      misses++;
+      detectionCount = 0;
 
-      // Réarmement après disparition du message
-      if (misses >= 4) {
-        armed = true;
+      if (!running) {
+        misses++;
+
+        if (misses >= 4) {
+          armed = true;
+        }
       }
     }
 
   } catch (error) {
-    console.log("OCR:", error);
+    ocrStatus.textContent = "Erreur OCR : " + error.message;
   }
 
   scanning = false;
-  setTimeout(scanLoop, 500);
+  setTimeout(scanLoop, 300);
 }
+
 
 document.getElementById("start")
   .addEventListener("click", startCamera);
