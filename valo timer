@@ -1,0 +1,213 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spike Watch</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+* { box-sizing:border-box; }
+body {
+  margin:0; background:#10141c; color:white;
+  font-family:Arial,sans-serif; text-align:center;
+  padding:25px 18px;
+}
+h1 { color:#ff4655; letter-spacing:3px; }
+#timer {
+  font-size:76px; font-weight:bold;
+  margin:35px 0 10px; font-variant-numeric:tabular-nums;
+}
+video {
+  width:100%; max-height:250px;
+  object-fit:cover; border-radius:14px;
+  background:#242b36;
+}
+button {
+  background:#ff4655; color:white; border:0;
+  padding:16px 25px; border-radius:10px;
+  font-size:16px; font-weight:bold;
+  margin:12px 5px;
+}
+#status { color:#aab4c3; margin:18px; }
+.warning { color:#ff4655 !important; }
+</style>
+</head>
+<body>
+
+<h1>SPIKE WATCH</h1>
+<p>VALORANT • AUTOMATIC TIMER</p>
+
+<div id="timer">00:45</div>
+<p id="status">Caméra désactivée</p>
+
+<video id="camera" autoplay playsinline muted></video>
+
+<div>
+<button id="start">ACTIVER LA CAMÉRA</button>
+<button id="reset">RESET</button>
+</div>
+
+<p id="ocrStatus">Détection OCR : inactive</p>
+
+<canvas id="canvas" hidden></canvas>
+
+<script>
+const video = document.getElementById("camera");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const timer = document.getElementById("timer");
+const status = document.getElementById("status");
+const ocrStatus = document.getElementById("ocrStatus");
+
+let worker;
+let deadline = null;
+let running = false;
+let armed = true;
+let misses = 0;
+let scanning = false;
+
+const DURATION = 45;
+
+function displayTime(seconds) {
+  const s = Math.max(0, seconds);
+  timer.textContent =
+    "00:" + String(s).padStart(2, "0");
+
+  timer.classList.toggle("warning", s <= 10);
+}
+
+function startTimer() {
+  if (running || !armed) return;
+
+  armed = false;
+  running = true;
+  misses = 0;
+  deadline = performance.now() + DURATION * 1000;
+
+  status.textContent = "SPIKE DÉTECTÉ !";
+  status.classList.add("warning");
+
+  if (navigator.vibrate) navigator.vibrate(200);
+
+  displayTime(DURATION);
+}
+
+function resetTimer() {
+  running = false;
+  deadline = null;
+  displayTime(DURATION);
+  status.textContent = "En attente du Spike...";
+  status.classList.remove("warning");
+}
+
+function updateTimer() {
+  if (!running) return;
+
+  const remaining = Math.ceil(
+    (deadline - performance.now()) / 1000
+  );
+
+  displayTime(remaining);
+
+  if (remaining <= 10 && remaining > 0) {
+    // Alerte visuelle
+  }
+
+  if (remaining <= 0) {
+    running = false;
+    timer.textContent = "00:00";
+    status.textContent = "SPIKE EXPLOSÉ";
+    if (navigator.vibrate) navigator.vibrate([300,100,300]);
+  }
+}
+
+setInterval(updateTimer, 100);
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: "environment",
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      },
+      audio: false
+    });
+
+    video.srcObject = stream;
+    await video.play();
+
+    status.textContent = "Caméra active";
+    ocrStatus.textContent = "Initialisation OCR...";
+
+    worker = await Tesseract.createWorker("eng");
+
+    ocrStatus.textContent = "Détection OCR : active";
+    scanLoop();
+
+  } catch (error) {
+    status.textContent =
+      "Erreur caméra : " + error.message;
+  }
+}
+
+async function scanLoop() {
+  if (!worker || !video.videoWidth) {
+    setTimeout(scanLoop, 500);
+    return;
+  }
+
+  if (scanning) {
+    setTimeout(scanLoop, 500);
+    return;
+  }
+
+  scanning = true;
+
+  try {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    ctx.drawImage(video, 0, 0,
+      canvas.width, canvas.height);
+
+    const result = await worker.recognize(canvas);
+
+    const text = result.data.text
+      .toUpperCase()
+      .replace(/[^A-Z ]/g, " ");
+
+    const detected =
+      /SPIKE\s*PLANTED|SPIKEPLANTED/.test(text);
+
+    if (detected) {
+      misses = 0;
+      if (armed) startTimer();
+    } else {
+      misses++;
+
+      // Réarmement après disparition du message
+      if (misses >= 4) {
+        armed = true;
+      }
+    }
+
+  } catch (error) {
+    console.log("OCR:", error);
+  }
+
+  scanning = false;
+  setTimeout(scanLoop, 500);
+}
+
+document.getElementById("start")
+  .addEventListener("click", startCamera);
+
+document.getElementById("reset")
+  .addEventListener("click", resetTimer);
+
+displayTime(DURATION);
+</script>
+</body>
+</html>
