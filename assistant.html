@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VALORANT - Assistant lineups</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0f1923;color:#ece8e1;font-family:system-ui,sans-serif;padding:12px}
+main{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:14px;max-width:1500px;margin:auto}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+.cam{position:relative;background:#000;aspect-ratio:16/9}
+video,#overlay{position:absolute;inset:0;width:100%;height:100%}
+video{object-fit:contain}
+button,select{font:inherit;font-size:14px;padding:8px 12px;border:0;border-radius:5px;background:#2b3945;color:#ece8e1}
+button{cursor:pointer;font-weight:700}button.red{background:#ff4655}button.on{outline:2px solid #5cf2b4}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;font-size:13px}
+#mini{width:100%;background:#000;margin-top:8px;cursor:crosshair;display:block}
+#time{font-size:110px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#time.warn{color:#ffb000}#time.danger{color:#ff4655}
+h1{font-size:30px}#meta{opacity:.85;margin:4px 0}#note{color:#ffb000;min-height:20px}
+#media img,#media video{max-width:100%;max-height:68vh;display:block;margin-top:8px}
+input[type=range]{width:160px}
+fieldset{border:1px solid #2b3945;border-radius:6px;padding:8px;margin-top:10px}
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="cam"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
+    <div class="row">
+      <button id="start" class="red">Activer la caméra</button>
+      <button id="stop" disabled>Couper</button>
+      <button id="calib">Cadrer le jeu</button>
+      <select id="cams" hidden></select>
+    </div>
+    <div class="row" id="camStatus">1. Active la caméra. 2. « Cadrer le jeu ».</div>
+    <canvas id="mini" width="460" height="460"></canvas>
+    <div class="row">Clic sur la carte :
+      <button id="clickSpike" class="on">place le spike</button>
+      <button id="clickMe">me place</button>
+      <button id="auto">position auto</button>
+    </div>
+    <fieldset>
+      <legend>Enregistrer la lineup choisie</legend>
+      <div class="row"><select id="pick" style="width:100%"></select></div>
+      <div class="row"><button id="savePlant">Spike = mon icône (P)</button><button id="saveShot">Je lance d'ici (T)</button></div>
+      <div class="row"><button id="export">Exporter les positions</button><label>Importer <input id="import" type="file" accept=".json"></label></div>
+    </fieldset>
+    <details>
+      <summary>Réglages</summary>
+      <div class="row">Seuil rouge <input id="thr" type="range" min="4" max="30" value="9"><b id="thrV"></b> <span id="red"></span></div>
+      <div class="row">Sensibilité icône <input id="yel" type="range" min="55" max="90" value="74"><b id="yelV"></b></div>
+      <div class="row">Arrêt auto <input id="lost" type="range" min="0.5" max="6" step="0.5" value="1"><b id="lostV"></b></div>
+      <div class="row">Avancer le chrono <input id="lag" type="range" min="0" max="2000" step="50" value="300"><b id="lagV"></b></div>
+    </details>
+  </section>
+  <section>
+    <div class="row"><select id="map"></select><select id="agent"></select><button id="manual">Lancer à la main</button><button id="reset">Réinitialiser</button></div>
+    <div id="time">45.0</div>
+    <div id="note">Chargement des lineups…</div>
+    <h1 id="title"></h1><div id="meta"></div><p id="desc"></p><div id="media"></div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0"></script>
+<script src="supabaseClient.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), overlay = $('overlay'), octx = overlay.getContext('2d');
+const mini = $('mini'), mctx = mini.getContext('2d');
+const frame = document.createElement('canvas'), fctx = frame.getContext('2d', {willReadFrequently: true});
+const BEEPS = [25, 21, 17, 7];
+const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+let lineups = [], positions = get('asPos', {}), corners = get('asCorners', null), calibrating = null;
+let H = null, me = null, meManual = null, spike = null, carried = 0, clickMode = 'spike';
+let state = 'off', base = 0, hits = [], t0 = 0, lastRed = 0, since = 0, lastBeep = -1, lastMini = 0;
+let audio, raf, lock, shown = '';
+
+// ---------- réglages ----------
+const saved = get('asSet', {});
+const sliders = ['thr', 'yel', 'lost', 'lag'];
+function labels() { $('thrV').textContent = $('thr').value + ' %'; $('yelV').textContent = $('yel').value; $('lostV').textContent = $('lost').value + ' s'; $('lagV').textContent = $('lag').value + ' ms'; }
+sliders.forEach(k => { if (saved[k]) $(k).value = saved[k]; $(k).oninput = () => { labels(); set('asSet', Object.fromEntries(sliders.map(s => [s, $(s).value]))); }; });
+labels();
+
+// ---------- lineups du site ----------
+const choice = () => lineups.filter(l => l.map === $('map').value && l.agent === $('agent').value && (l.category || '').includes('Post-plant'));
+function options(el, list, value) {
+  el.replaceChildren(...list.map(([v, t]) => new Option(t, v)));
+  if (list.some(([v]) => String(v) === String(value))) el.value = value;
+}
+function fill() {
+  const pp = lineups.filter(l => (l.category || '').includes('Post-plant'));
+  const sel = get('asSel', {});
+  options($('map'), [...new Set(pp.map(l => l.map))].sort().map(v => [v, v]), $('map').value || sel.map);
+  options($('agent'), [...new Set(pp.filter(l => l.map === $('map').value).map(l => l.agent))].sort().map(v => [v, v]), $('agent').value || sel.agent);
+  options($('pick'), choice().map(l => [l.id, (positions[l.id]?.plant && positions[l.id]?.shot ? '✔ ' : '') + l.title]), $('pick').value);
+  set('asSel', {map: $('map').value, agent: $('agent').value});
+  shown = '';
+}
+$('map').onchange = $('agent').onchange = () => { fill(); if (state !== 'run') show(null, ''); };
+async function load() {
+  try {
+    const {data, error} = await window.supabaseClient.from('lineups').select('*').order('display_order', {ascending: true});
+    if (error) throw error;
+    lineups = data; fill();
+    $('note').textContent = data.length + ' lineups chargées.';
+  } catch (e) { $('note').textContent = 'Impossible de charger les lineups : ' + e.message; }
+}
+
+// ---------- caméra ----------
+$('start').onclick = async () => {
+  try {
+    audio = audio || new AudioContext();
+    const id = get('asCam', null);
+    const stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {width: {ideal: 1920}, height: {ideal: 1080},
+      ...(id ? {deviceId: {ideal: id}} : {facingMode: {ideal: 'environment'}})}});
+    video.srcObject = stream; await video.play();
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    options($('cams'), cams.map((c, i) => [c.deviceId, c.label || 'Caméra ' + (i + 1)]), stream.getVideoTracks()[0].getSettings().deviceId);
+    $('cams').hidden = cams.length < 2;
+    $('start').disabled = true; $('stop').disabled = false;
+    try { lock = await navigator.wakeLock.request('screen'); } catch {}
+    rearm(); raf = requestAnimationFrame(loop);
+    $('camStatus').textContent = corners ? 'Cadrage repris. Vérifie la carte ci-dessous.' : 'Clique « Cadrer le jeu ».';
+  } catch (e) { $('camStatus').textContent = 'Caméra indisponible (' + e.name + '). La page doit être en https.'; }
+};
+function stop() {
+  cancelAnimationFrame(raf);
+  video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null;
+  lock?.release().catch(() => {});
+  state = 'off'; $('start').disabled = false; $('stop').disabled = true;
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+}
+$('stop').onclick = stop;
+$('cams').onchange = () => { set('asCam', $('cams').value); stop(); $('start').click(); };
+
+// ---------- cadrage : 4 coins de l'image du jeu ----------
+const NAMES = ['HAUT GAUCHE', 'HAUT DROIT', 'BAS DROIT', 'BAS GAUCHE'];
+const GAME = [[0, 0], [1920, 0], [1920, 1080], [0, 1080]];
+$('calib').onclick = () => {
+  if (state === 'off') return;
+  calibrating = []; $('camStatus').textContent = 'Clique le coin ' + NAMES[0] + ' de l\'image du jeu (sans les bandes noires).';
+};
+function videoRect() {
+  const W = overlay.clientWidth, h = overlay.clientHeight, k = Math.min(W / video.videoWidth, h / video.videoHeight);
+  return {x: (W - video.videoWidth * k) / 2, y: (h - video.videoHeight * k) / 2, k};
+}
+overlay.onclick = e => {
+  if (!calibrating) return;
+  const r = videoRect(), b = overlay.getBoundingClientRect();
+  calibrating.push([(e.clientX - b.left - r.x) / r.k / video.videoWidth, (e.clientY - b.top - r.y) / r.k / video.videoHeight]);
+  if (calibrating.length < 4) $('camStatus').textContent = 'Clique le coin ' + NAMES[calibrating.length] + '.';
+  else {
+    corners = calibrating; calibrating = null; H = null; set('asCorners', corners); rearm();
+    $('camStatus').textContent = 'Cadrage enregistré. La minimap doit apparaître droite ci-dessous.';
+  }
+};
+function homography() {          // coordonnées du jeu -> pixels de la caméra
+  const A = [];
+  GAME.forEach(([x, y], i) => {
+    const u = corners[i][0] * video.videoWidth, v = corners[i][1] * video.videoHeight;
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u], [0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  });
+  for (let c = 0; c < 8; c++) {
+    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < 8; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k < 9; k++) A[r][k] -= f * A[c][k]; }
+  }
+  return A.map((row, i) => row[8] / row[i]);
+}
+const toCam = (x, y) => { const w = H[6] * x + H[7] * y + 1; return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w]; };
+
+// Découpe redressée d'une zone du jeu
+function extract(x0, y0, side, n) {
+  const pts = [[x0, y0], [x0 + side, y0], [x0 + side, y0 + side], [x0, y0 + side]].map(p => toCam(...p));
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const bx = Math.max(0, Math.floor(Math.min(...xs))), by = Math.max(0, Math.floor(Math.min(...ys)));
+  const bw = Math.max(1, Math.min(frame.width - bx, Math.ceil(Math.max(...xs)) - bx + 1));
+  const bh = Math.max(1, Math.min(frame.height - by, Math.ceil(Math.max(...ys)) - by + 1));
+  const src = fctx.getImageData(bx, by, bw, bh).data, out = new ImageData(n, n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const [u, v] = toCam(x0 + (i + .5) * side / n, y0 + (j + .5) * side / n);
+    const su = Math.round(u) - bx, sv = Math.round(v) - by, o = (j * n + i) * 4;
+    if (su >= 0 && sv >= 0 && su < bw && sv < bh) out.data.set(src.subarray((sv * bw + su) * 4, (sv * bw + su) * 4 + 3), o);
+    out.data[o + 3] = 255;
+  }
+  return out;
+}
+
+// ---------- minimap ----------
+function readMini(now) {
+  const img = extract(5, 25, 460, 460), d = img.data, ratio = $('yel').value / 100;
+  const mask = new Uint8Array(460 * 460); let bright = 0;
+  for (let p = 0; p < mask.length; p++) {
+    const r = d[p * 4], g = d[p * 4 + 1], b = d[p * 4 + 2], low = Math.min(r, g);
+    if (low > 165 && Math.abs(r - g) < 55 && b < low * ratio) mask[p] = 1;
+    if (low > 170 && b < low * .42) bright++;
+  }
+  let best = null;
+  for (let p = 0; p < mask.length; p++) {
+    if (!mask[p]) continue;
+    const stack = [p]; mask[p] = 0; let n = 0, sx = 0, sy = 0;
+    while (stack.length) {
+      const q = stack.pop(), x = q % 460; n++; sx += x; sy += q / 460 | 0;
+      for (const m of [x ? q - 1 : -1, x < 459 ? q + 1 : -1, q - 460, q + 460])
+        if (m >= 0 && mask[m]) { mask[m] = 0; stack.push(m); }
+    }
+    if (n >= 40 && n <= 1800 && (!best || n > best.n)) best = {n, x: sx / n, y: sy / n};   // trop grand = zone de site
+  }
+  me = meManual || (best && [best.x, best.y]);
+  if (bright >= 18) carried = now;                // triangle jaune : tu portes le spike
+  mctx.putImageData(img, 0, 0);
+  const dot = (p, color, text) => {
+    if (!p) return;
+    mctx.strokeStyle = mctx.fillStyle = color; mctx.lineWidth = 3;
+    mctx.beginPath(); mctx.arc(p[0], p[1], 16, 0, 7); mctx.stroke();
+    mctx.font = 'bold 15px system-ui'; mctx.fillText(text, p[0] + 18, p[1] + 5);
+  };
+  dot(spike, '#ff4655', 'SPIKE'); dot(me, '#5cf2b4', 'MOI');
+}
+function clickButtons() { $('clickSpike').classList.toggle('on', clickMode === 'spike'); $('clickMe').classList.toggle('on', clickMode === 'me'); }
+$('clickSpike').onclick = () => { clickMode = 'spike'; clickButtons(); };
+$('clickMe').onclick = () => { clickMode = 'me'; clickButtons(); };
+$('auto').onclick = () => { meManual = null; };
+mini.onclick = e => {
+  const b = mini.getBoundingClientRect(), p = [(e.clientX - b.left) * 460 / b.width, (e.clientY - b.top) * 460 / b.height];
+  if (clickMode === 'spike') spike = p; else meManual = me = p;
+  shown = '';
+};
+
+// ---------- enregistrement ----------
+function save(kind) {
+  const id = $('pick').value;
+  if (!id || !me) { $('note').textContent = !id ? 'Choisis une lineup.' : 'Ton icône est introuvable : clique « me place », puis sur la carte.'; return; }
+  (positions[id] ||= {})[kind] = me.map(v => Math.round(v));
+  set('asPos', positions); fill(); $('pick').value = id;
+  $('note').textContent = (kind === 'plant' ? 'Position du spike' : 'Position de tir') + ' enregistrée.';
+}
+$('savePlant').onclick = () => save('plant');
+$('saveShot').onclick = () => save('shot');
+addEventListener('keydown', e => { if (e.key === 'p') save('plant'); if (e.key === 't') save('shot'); });
+$('export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(positions)], {type: 'application/json'}));
+  a.download = 'positions-lineups.json'; a.click();
+};
+$('import').onchange = async e => {
+  try { Object.assign(positions, JSON.parse(await e.target.files[0].text())); set('asPos', positions); fill(); $('note').textContent = 'Positions importées.'; }
+  catch { $('note').textContent = 'Fichier illisible.'; }
+};
+
+// ---------- choix de la lineup ----------
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function choose() {
+  let list = choice().filter(l => positions[l.id]?.plant && positions[l.id]?.shot), note = '';
+  if (!list.length) return [null, 'Aucune position enregistrée pour cette map et cet agent.'];
+  if (spike) {
+    const match = list.filter(l => dist(positions[l.id].plant, spike) <= 30);
+    if (match.length) list = match; else note = 'Aucune lineup pour cette plant : voici la plus proche de toi.';
+  } else note = 'Plant inconnue : clique le spike sur la carte.';
+  if (!me) return [list[0], 'Ton icône est introuvable sur la carte.'];
+  return [list.reduce((a, b) => dist(positions[a.id].shot, me) <= dist(positions[b.id].shot, me) ? a : b), note];
+}
+function show(l, note) {
+  const key = (l?.id ?? '') + note;
+  if (key === shown) return;
+  shown = key;
+  $('note').textContent = note;
+  if ($('media').dataset.id === String(l?.id ?? '')) return;       // ne relance pas la vidéo
+  $('media').dataset.id = l?.id ?? '';
+  $('title').textContent = l?.title ?? '';
+  $('meta').textContent = l ? [l.site && 'Site ' + l.site, l.plant_spot, l.side && 'Départ : ' + l.side, l.difficulty].filter(Boolean).join(' • ') : '';
+  $('desc').textContent = l?.description ?? '';
+  const media = [];
+  if (l?.image_url) media.push(Object.assign(new Image(), {src: l.image_url}));
+  if (l?.video_url) media.push(Object.assign(document.createElement('video'), {src: l.video_url, controls: true, muted: true, loop: true}));
+  $('media').replaceChildren(...media);
+}
+
+// ---------- chrono ----------
+function beep(f) {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = f; g.gain.value = .15; o.connect(g).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + .09);
+}
+function rearm() {
+  state = 'wait'; hits = []; since = 0; lastBeep = -1; spike = null; shown = '';
+  $('time').textContent = '45.0'; $('time').className = '';
+  show(null, lineups.length ? 'En attente du plant.' : $('note').textContent);
+}
+function go(at, now) {
+  state = 'run'; t0 = at; lastRed = now; shown = '';
+  spike = me && now - carried < 8000 ? [...me] : null;            // tu viens de poser : spike = toi
+  beep(880);
+}
+$('reset').onclick = () => { if (state !== 'off') rearm(); else spike = null; };
+$('manual').onclick = () => { audio = audio || new AudioContext(); if (state !== 'off') go(performance.now(), performance.now()); };
+
+function loop() {
+  raf = requestAnimationFrame(loop);
+  const now = performance.now();
+  if (video.readyState < 2) return;
+  drawCorners();
+  if (!corners || calibrating) return;
+  if (frame.width !== video.videoWidth) { frame.width = video.videoWidth; frame.height = video.videoHeight; H = null; }
+  H = H || homography();
+  fctx.drawImage(video, 0, 0);
+  if (now - lastMini > 250) { lastMini = now; readMini(now); }
+
+  const d = extract(915, 8, 90, 48).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] > 80 && d[i] > d[i+1] * 1.35 && d[i] > d[i+2] * 1.2) n++;
+  const level = n / 2304, thr = $('thr').value / 100;
+  const icon = level - base >= thr, present = level - base >= thr / 2;
+  $('red').textContent = 'Rouge ' + Math.round(level * 100) + ' % / normal ' + Math.round(base * 100) + ' %';
+
+  if (state === 'wait') {
+    if (!since) { since = now; base = level; }
+    base += (level - base) * .1;
+    if (now - since > 1000) state = 'armed';
+  } else if (state === 'armed') {
+    if (!icon) base += (level - base) * .02;
+    hits.push({t: now, on: icon});
+    while (hits[0].t < now - 600) hits.shift();
+    const on = hits.filter(h => h.on);
+    if (on.length >= 3 && now - on[0].t >= 80 && on.length >= hits.filter(h => h.t >= on[0].t).length * .5)
+      go(on[0].t - +$('lag').value, now);
+  } else {
+    if (present) lastRed = now;
+    else if (now - lastRed > $('lost').value * 1000) rearm();
+  }
+  if (state === 'run' || state === 'done') {
+    const left = Math.max(0, 45 - (now - t0) / 1000), s = Math.ceil(left);
+    $('time').textContent = left.toFixed(1);
+    $('time').className = left <= 7 ? 'danger' : left <= 10 ? 'warn' : '';
+    if (BEEPS.includes(s) && s !== lastBeep) { lastBeep = s; beep(s === 7 ? 1200 : 880); }
+    if (!left) state = 'done';
+    show(...choose());
+  }
+}
+function drawCorners() {
+  const W = overlay.clientWidth, h = overlay.clientHeight;
+  if (overlay.width !== W || overlay.height !== h) { overlay.width = W; overlay.height = h; }
+  octx.clearRect(0, 0, W, h);
+  const pts = calibrating || corners; if (!pts) return;
+  const r = videoRect();
+  octx.strokeStyle = octx.fillStyle = '#5cf2b4'; octx.lineWidth = 2; octx.beginPath();
+  pts.forEach(([x, y], i) => { const px = r.x + x * video.videoWidth * r.k, py = r.y + y * video.videoHeight * r.k; i ? octx.lineTo(px, py) : octx.moveTo(px, py); octx.fillRect(px - 3, py - 3, 6, 6); });
+  if (!calibrating) octx.closePath();
+  octx.stroke();
+}
+load();
+</script>
+</body>
+</html>
