@@ -972,3 +972,35 @@ button {
     opacity: 0.35;
     cursor: not-allowed;
 }
+/* FILTRE PAR SORT */
+.spell-filter {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 18px;
+}
+
+.spell-filter label {
+    font-weight: bold;
+    letter-spacing: 1px;
+}
+
+.spell-filter select {
+    width: 100%;
+    max-width: 320px;
+}
+
+/* SORT AFFICHÉ SUR LES CARTES */
+.lineup-spell {
+    display: inline-block;
+    width: fit-content;
+    margin: 8px 0;
+    padding: 7px 10px;
+    background: #111419;
+    border: 1px solid #ff4655;
+    border-radius: 4px;
+    color: #ff4655;
+    font-size: .75rem;
+    font-weight: bold;
+    letter-spacing: .5px;
+}
