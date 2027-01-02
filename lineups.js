@@ -108,7 +108,7 @@ let agentSpells = [];
 async function loadAgentSpells() {
     try {
         const response = await fetch(
-            "https://valorant-api.com/v1/agents?language=fr-FR"
+            "https://valorant-api.com/v1/agents?language=en-US"
         );
 
         if (!response.ok) {
@@ -125,17 +125,19 @@ async function loadAgentSpells() {
             throw new Error("Agent introuvable.");
         }
 
-        agentSpells = (agent.abilities || [])
-            .filter(ability =>
+        agentSpells = (agent.abilities || []).filter(
+            ability =>
                 ability.slot !== "Passive" &&
                 ability.displayName
-            );
+        );
 
+        // Menu de sélection dans le formulaire
         lineupSpellInput.innerHTML =
-            '<option value="">-- Choisir un sort --</option>';
+            '<option value="">-- Choose an ability --</option>';
 
+        // Menu de filtre des lineups
         filterSpellSelect.innerHTML =
-            '<option value="Tous">Tous les sorts</option>';
+            '<option value="Tous">All abilities</option>';
 
         agentSpells.forEach(ability => {
             const option = document.createElement("option");
@@ -151,12 +153,14 @@ async function loadAgentSpells() {
 
     } catch (error) {
         console.error("Erreur de chargement des sorts :", error);
+
         lineupSpellInput.innerHTML =
-            '<option value="">Erreur de chargement des sorts</option>';
+            '<option value="">Unable to load abilities</option>';
     }
 }
 
 loadAgentSpells();
+
 
     // Affichage contextuel dans le formulaire
     function updateFormCategoryFields() {
