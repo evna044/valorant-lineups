@@ -56,6 +56,8 @@ if (!selectionData) {
     const lineupPlantSpotSelect = document.getElementById("lineupPlantSpot");
 
     const lineupDifficultyInput = document.getElementById("lineupDifficulty");
+    const lineupSpellInput = document.getElementById("lineupSpell");
+    const filterSpellSelect = document.getElementById("filterSpell");
     const postPlantSideField = document.getElementById("postPlantSideField");
     const lineupSideInput = document.getElementById("lineupSide");
 
@@ -97,6 +99,64 @@ if (!selectionData) {
     }
 
     initPlantSpotSelects();
+    // --------------------------------------------------
+// CHARGEMENT DES SORTS DE L'AGENT
+// --------------------------------------------------
+
+let agentSpells = [];
+
+async function loadAgentSpells() {
+    try {
+        const response = await fetch(
+            "https://valorant-api.com/v1/agents?language=fr-FR"
+        );
+
+        if (!response.ok) {
+            throw new Error("Impossible de charger les agents.");
+        }
+
+        const result = await response.json();
+
+        const agent = result.data.find(
+            a => a.displayName === selection.agent.name
+        );
+
+        if (!agent) {
+            throw new Error("Agent introuvable.");
+        }
+
+        agentSpells = (agent.abilities || [])
+            .filter(ability =>
+                ability.slot !== "Passive" &&
+                ability.displayName
+            );
+
+        lineupSpellInput.innerHTML =
+            '<option value="">-- Choisir un sort --</option>';
+
+        filterSpellSelect.innerHTML =
+            '<option value="Tous">Tous les sorts</option>';
+
+        agentSpells.forEach(ability => {
+            const option = document.createElement("option");
+            option.value = ability.displayName;
+            option.textContent = ability.displayName;
+            lineupSpellInput.appendChild(option);
+
+            const filterOption = document.createElement("option");
+            filterOption.value = ability.displayName;
+            filterOption.textContent = ability.displayName;
+            filterSpellSelect.appendChild(filterOption);
+        });
+
+    } catch (error) {
+        console.error("Erreur de chargement des sorts :", error);
+        lineupSpellInput.innerHTML =
+            '<option value="">Erreur de chargement des sorts</option>';
+    }
+}
+
+loadAgentSpells();
 
     // Affichage contextuel dans le formulaire
     function updateFormCategoryFields() {
@@ -253,7 +313,12 @@ if (!selectionData) {
 
         const title = document.getElementById("lineupTitle").value.trim();
         const description = document.getElementById("lineupDescription").value.trim();
+        const spell = lineupSpellInput.value;
         const categories = getFormCategories();
+        if (!spell) {
+    alert("Choisis le sort utilisé pour cette lineup.");
+    return;
+}
         if (categories.length === 0) {
             alert("Choisis au moins une catégorie.");
             return;
@@ -292,6 +357,7 @@ if (!selectionData) {
                 map: selection.map.name,
                 title,
                 description,
+                spell,
                 category,
                 site,
                 plant_spot,
@@ -403,12 +469,16 @@ if (!selectionData) {
 
         const selectedSite = filterSiteSelect.value;
         const selectedPlantSpot = filterPlantSpotSelect.value;
+        const selectedSpell = filterSpellSelect.value;
 
         const filteredLineups = allLineups.filter(lineup => {
             const cats = parseCategories(lineup.category);
             const categoryMatches = activeCategories.length === 0 || cats.includes(activeCategories[0]);
 
             if (!categoryMatches) return false;
+            if (selectedSpell !== "Tous" && lineup.spell !== selectedSpell) {
+                return false;
+            }
 
             // Si "Post-plant" est actif, on applique les sous-filtres Site et Plant Spot
             if (activeCategories.includes("Post-plant")) {
@@ -449,6 +519,10 @@ if (!selectionData) {
             category.textContent = categoryText;
 
             card.append(title, category);
+            const spellLabel = document.createElement("span");
+            spellLabel.className = "lineup-spell";
+            spellLabel.textContent = "SORT : " + (lineup.spell || "Non renseigné");
+            card.appendChild(spellLabel);
 
             const metadata = document.createElement("div");
                 metadata.className = "lineup-metadata";
@@ -501,6 +575,7 @@ if (!selectionData) {
                     editingLineupId = lineup.id;
                     document.getElementById("lineupTitle").value = lineup.title;
                     document.getElementById("lineupDescription").value = lineup.description || "";
+                    lineupSpellInput.value = lineup.spell || "";
                     lineupDifficultyInput.value = lineup.difficulty || "Moyen";
                     lineupSideInput.value = lineup.side || "";
                     setFormCategories(parseCategories(lineup.category));
@@ -618,6 +693,7 @@ card.appendChild(orderButtons);
 
     filterSiteSelect.addEventListener("change", renderLineups);
     filterPlantSpotSelect.addEventListener("change", renderLineups);
+    filterSpellSelect.addEventListener("change", renderLineups);
 
     // --------------------------------------------------
     // ZOOM IMAGE
@@ -688,6 +764,7 @@ card.appendChild(orderButtons);
                     map: lineup.map,
                     title: lineup.title,
                     description: lineup.description || "",
+                    spell: lineup.spell || "",
                     category: lineup.category || "Autre",
                     site: lineup.site || null,
                     plantSpot: lineup.plant_spot || null,
@@ -755,6 +832,7 @@ card.appendChild(orderButtons);
                         map: selection.map.name,
                         title: lineup.title,
                         description: lineup.description || "",
+                        spell: lineup.spell || "",
                         category: lineup.category || "Autre",
                         site: lineup.site || lineup.siteLocation || null,
                         plant_spot: lineup.plantSpot || lineup.plant_spot || null,
