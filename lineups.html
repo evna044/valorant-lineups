@@ -59,6 +59,10 @@
                 id="lineupDescription"
                 placeholder="Explique comment réaliser cette lineup..."
             ></textarea>
+            <label for="lineupSpell">SORT UTILISÉ</label>
+<select id="lineupSpell" required>
+    <option value="">-- Choisir un sort --</option>
+</select>
 
             <label>CATÉGORIES (PLUSIEURS POSSIBLES)</label>
             <div id="lineupCategoryGroup" class="category-checkboxes">
@@ -141,7 +145,12 @@
         <div class="section-heading">
             <h2>LINEUPS DISPONIBLES</h2>
         </div>
-
+        <div class="spell-filter">
+    <label for="filterSpell">FILTRER PAR SORT :</label>
+    <select id="filterSpell">
+        <option value="Tous">Tous les sorts</option>
+    </select>
+</div>
         <div id="categoryFilters" class="category-filters">
             <button type="button" class="category-filter active" data-category="Toutes">
                 TOUTES
